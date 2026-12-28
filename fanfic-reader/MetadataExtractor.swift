@@ -32,7 +32,8 @@ enum MetadataExtractor {
         let names = publication.metadata.authors.map { $0.name }
         if !names.isEmpty { result.author = names.joined(separator: ", ") }
 
-        if let image = publication.coverFitting(maxSize: CGSize(width: 600, height: 900)),
+        if case .success(let maybeImage) = await publication.coverFitting(maxSize: CGSize(width: 600, height: 900)),
+           let image = maybeImage,
            let data = image.jpegData(compressionQuality: 0.8) {
             let name = "\(UUID().uuidString).jpg"
             let target = Book.coversFolder.appendingPathComponent(name)
@@ -40,6 +41,7 @@ enum MetadataExtractor {
                 result.coverFileName = name
             }
         }
+
         return result
     }
 }

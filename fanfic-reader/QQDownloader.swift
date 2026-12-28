@@ -1,0 +1,122 @@
+import Foundation
+import SwiftSoup
+
+struct Chapter: Identifiable {
+    let id: String
+    let title: String
+    let bodyXHTML: String
+}
+
+struct Story {
+    var title: String
+    var author: String
+    var baseURL: URL
+    var chapters: [Chapter]
+}
+
+enum QQError: LocalizedError {
+    case badStatus(Int, URL)
+    case noChapters
+
+    var errorDescription: String? {
+        switch self {
+        case .badStatus(let code, let url): return "HTTP \(code) for \(url.absoluteString)"
+        case .noChapters: return "No threadmarked chapters found. Are you logged in?"
+        }
+    }
+}
+
+struct QQDownloader {
+    let headers: [String: String]
+    let userAgent: String?
+    var delaySeconds: Double = 1.5
+
+    func download(
+        threadBase: URL,
+        progress: @escaping @MainActor (Int, Int) -> Void
+    ) async throws -> Story {
+        let firstURL = URL(string: threadBase.absoluteString + "reader/")!
+        let firstDoc = try SwiftSoup.parse(try await fetch(firstURL))
+
+        let title = (try? firstDoc.select("h1.p-title-value").first()?.text()) ?? nil
+        var author = (try? firstDoc.select(".p-description a.username").first()?.text()) ?? nil
+        let totalPages = pageCount(in: firstDoc)
+
+        var chapters: [Chapter] = []
+        var seen = Set<String>()
+
+        func collect(from doc: Document) throws {
+            for article in try doc.select("article.hasThreadmark") {
+                let postID = try article.attr("data-content")
+                guard !postID.isEmpty, seen.insert(postID).inserted else { continue }
+                if author == nil { author = try? article.attr("data-author") }
+                let chapterTitle = try article.select(".threadmarkLabel").first()?.text() ?? "Untitled"
+                guard let wrapper = try article.select(".message-body .bbWrapper").first() else { continue }
+                chapters.append(Chapter(id: postID, title: chapterTitle,
+                                        bodyXHTML: try xhtml(from: wrapper, in: doc)))
+            }
+        }
+
+        await progress(1, totalPages)
+        try collect(from: firstDoc)
+
+        if totalPages > 1 {
+            for page in 2...totalPages {
+                try await Task.sleep(for: .seconds(delaySeconds))
+                let url = URL(string: threadBase.absoluteString + "reader/page-\(page)")!
+                let doc = try SwiftSoup.parse(try await fetch(url))
+                await progress(page, totalPages)
+                try collect(from: doc)
+            }
+        }
+
+        guard !chapters.isEmpty else { throw QQError.noChapters }
+        return Story(title: (title ?? "Untitled").trimmingCharacters(in: .whitespacesAndNewlines),
+                     author: author ?? "Unknown",
+                     baseURL: threadBase,
+                     chapters: chapters)
+    }
+
+    private func fetch(_ url: URL) async throws -> String {
+        var request = URLRequest(url: url)
+        request.allHTTPHeaderFields = headers
+        if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
+        let (data, response) = try await URLSession.shared.data(for: request)
+        let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+        guard status == 200 else { throw QQError.badStatus(status, url) }
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    private func pageCount(in doc: Document) -> Int {
+        guard let text = try? doc.select(".pageNavSimple-el--current").first()?.text(),
+              let range = text.range(of: #"of\s+(\d+)"#, options: .regularExpression),
+              let number = Int(text[range].filter(\.isNumber))
+        else { return 1 }
+        return number
+    }
+
+    private func xhtml(from wrapper: Element, in doc: Document) throws -> String {
+        guard let el = wrapper.copy() as? Element else { return "" }
+
+        try el.select("script, style, button, iframe, video, audio, .js-selectToQuoteEnd, .bbCodeBlock-expandLink, .bbCodeBlock-shrinkLink, .bbCodeSpoiler-button").remove()
+
+        for img in try el.select("img") {
+            if img.hasClass("smilie") {
+                let alt = (try? img.attr("alt")) ?? ""
+                try img.replaceWith(TextNode(alt, nil))
+            } else {
+                try img.remove()
+            }
+        }
+        for link in try el.select("a") { try link.unwrap() }
+
+        for element in try el.select("*") {
+            for attribute in element.getAttributes()?.asList() ?? [] {
+                try element.removeAttr(attribute.getKey())
+            }
+        }
+
+        doc.outputSettings().syntax(syntax: .xml)
+        return try el.html()
+    }
+}
