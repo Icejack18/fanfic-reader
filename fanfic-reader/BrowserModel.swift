@@ -25,18 +25,24 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
         webView.load(URLRequest(url: Self.home))
     }
 
-    func downloadStory() async -> Story? {
-        guard let base = threadBaseURL else {
+    private func makeDownloader() async -> QQDownloader {
+        let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
+        let userAgent = (try? await webView.evaluateJavaScript("navigator.userAgent")) as? String
+        return QQDownloader(headers: HTTPCookie.requestHeaderFields(with: cookies),
+                            userAgent: userAgent)
+    }
+
+    func remoteChapterCount(for base: URL) async throws -> Int {
+        let downloader = await makeDownloader()
+        return try await downloader.countChapters(threadBase: base)
+    }
+
+    func downloadStory(from base: URL? = nil) async -> Story? {
+        guard let base = base ?? threadBaseURL else {
             testResult = "Open a story thread first."
             return nil
         }
-        let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        let userAgent = (try? await webView.evaluateJavaScript("navigator.userAgent")) as? String
-        let downloader = QQDownloader(
-            headers: HTTPCookie.requestHeaderFields(with: cookies),
-            userAgent: userAgent
-        )
-
+        let downloader = await makeDownloader()
         do {
             let story = try await downloader.download(threadBase: base) { page, total in
                 self.progressText = "Downloading page \(page) of \(total)…"

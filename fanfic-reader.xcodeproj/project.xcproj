@@ -32,8 +32,21 @@
     },
   ],
   "files": [
-    { "kind": "folder", "path": "fanfic-reader", "target-membership": [ "fanfic-reader" ] },
     {
+      "kind": "folder",
+      "path": "fanfic-reader",
+      "target-membership": [
+        "fanfic-reader",
+      ],
+      "membership-exceptions": [
+        {
+          "target": "fanfic-reader",
+          "exclusions": [
+            "Info.plist",
+          ],
+        },
+      ],
+    }, {
       "kind": "group",
       "name": "Products",
       "children": [
@@ -84,6 +97,7 @@
         "ENABLE_PREVIEWS": "YES",
         "ENABLE_USER_SELECTED_FILES": "readonly",
         "GENERATE_INFOPLIST_FILE": "YES",
+        "INFOPLIST_FILE": "fanfic-reader/Info.plist",
         "INFOPLIST_KEY_CFBundleDisplayName": "Fanfic Reader",
         "INFOPLIST_KEY_LSApplicationCategoryType": "public.app-category.books",
         "INFOPLIST_KEY_UIApplicationSceneManifest_Generation[sdk=iphoneos*]": "YES",

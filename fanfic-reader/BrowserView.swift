@@ -46,23 +46,7 @@ struct BrowserView: View {
     
     private func saveToLibrary(_ story: Story) async {
         do {
-            let source = story.baseURL.absoluteString
-            let existing = books.first { $0.sourceURL == source }
-            let fileName = existing?.fileName ?? "\(UUID().uuidString).epub"
-            try await EPUBWriter.write(story: story, to: Book.libraryFolder.appendingPathComponent(fileName))
-
-            if let existing {
-                existing.title = story.title
-                existing.author = story.author
-                existing.chapterCount = story.chapters.count
-                model.testResult = "Updated “\(story.title)”: \(story.chapters.count) chapters."
-            } else {
-                let book = Book(title: story.title, author: story.author, fileName: fileName)
-                book.sourceURL = source
-                book.chapterCount = story.chapters.count
-                context.insert(book)
-                model.testResult = "Added “\(story.title)”: \(story.chapters.count) chapters."
-            }
+            model.testResult = try await LibrarySaver.save(story, books: books, context: context)
         } catch {
             model.testResult = "Saving failed: \(error.localizedDescription)"
         }

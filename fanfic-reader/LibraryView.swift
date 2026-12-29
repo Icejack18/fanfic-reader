@@ -5,6 +5,11 @@ import UniformTypeIdentifiers
 struct LibraryView: View {
     @Environment(\.modelContext) private var context
     @Query(sort: \Book.dateAdded, order: .reverse) private var books: [Book]
+    
+    @ObservedObject var browser: BrowserModel
+    @State private var isChecking = false
+    @State private var pendingUpdates: [Book] = []
+    @State private var updateMessage: String?
 
     @State private var showImporter = false
     @State private var isImporting = false
@@ -34,11 +39,30 @@ struct LibraryView: View {
             }
             .navigationTitle("Library")
             .toolbar {
-                if isImporting {
-                    ProgressView()
-                } else {
-                    Button("Import", systemImage: "plus") { showImporter = true }
+                ToolbarItemGroup(placement: .topBarTrailing) {
+                    if isImporting || isChecking {
+                        ProgressView()
+                    } else {
+                        Button("Check for updates", systemImage: "arrow.triangle.2.circlepath") {
+                            checkForUpdates()
+                        }
+                        Button("Import", systemImage: "plus") { showImporter = true }
+                    }
                 }
+            }
+            .task { backfillCovers() }
+            .alert("Updates", isPresented: Binding(
+                get: { updateMessage != nil },
+                set: { if !$0 { updateMessage = nil } }
+            )) {
+                if !pendingUpdates.isEmpty {
+                    Button("Update all") { applyUpdates() }
+                    Button("Later", role: .cancel) { pendingUpdates = [] }
+                } else {
+                    Button("OK", role: .cancel) {}
+                }
+            } message: {
+                Text(updateMessage ?? "")
             }
             .fileImporter(
                 isPresented: $showImporter,
@@ -55,6 +79,53 @@ struct LibraryView: View {
             } message: {
                 Text(errorMessage ?? "")
             }
+        }
+    }
+    
+    private func backfillCovers() {
+        for book in books where book.coverFileName == nil && book.sourceURL != nil {
+            book.coverFileName = CoverGenerator.makeCover(title: book.title, author: book.author)
+        }
+    }
+
+    private func checkForUpdates() {
+        isChecking = true
+        Task {
+            var found: [(book: Book, newCount: Int)] = []
+            var failed = 0
+            for book in books {
+                guard let source = book.sourceURL, let base = URL(string: source) else { continue }
+                do {
+                    let remote = try await browser.remoteChapterCount(for: base)
+                    if remote > book.chapterCount { found.append((book, remote)) }
+                } catch { failed += 1 }
+                try? await Task.sleep(for: .seconds(2))
+            }
+            isChecking = false
+            pendingUpdates = found.map(\.book)
+            if found.isEmpty {
+                updateMessage = failed == 0
+                    ? "Everything is up to date."
+                    : "No updates found. \(failed) check(s) failed. Are you logged in on the Browse tab?"
+            } else {
+                let lines = found.map { "\($0.book.title): +\($0.newCount - $0.book.chapterCount)" }
+                updateMessage = lines.joined(separator: "\n")
+            }
+        }
+    }
+
+    private func applyUpdates() {
+        let targets = pendingUpdates
+        pendingUpdates = []
+        isChecking = true
+        Task {
+            for book in targets {
+                guard let source = book.sourceURL, let base = URL(string: source),
+                      let story = await browser.downloadStory(from: base) else { continue }
+                _ = try? await LibrarySaver.save(story, books: books, context: context)
+            }
+            isChecking = false
+            updateMessage = "Updates finished."
         }
     }
 
@@ -117,6 +188,13 @@ struct BookRow: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text(book.title).font(.headline).lineLimit(2)
                 Text(book.author).font(.subheadline).foregroundStyle(.secondary)
+                if book.chapterCount > 0 {
+                    Text(book.currentChapter > 0
+                         ? "Chapter \(book.currentChapter) of \(book.chapterCount)"
+                         : "\(book.chapterCount) chapters")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
                 if book.progress > 0 {
                     ProgressView(value: book.progress)
                     Text("\(Int(book.progress * 100))%")

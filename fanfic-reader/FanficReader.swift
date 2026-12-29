@@ -14,7 +14,7 @@ struct FanficReader: App {
     var body: some Scene {
         WindowGroup {
             TabView {
-                LibraryView()
+                LibraryView(browser: browser)
                     .tabItem { Label("Library", systemImage: "books.vertical") }
                 BrowserView(model: browser)
                     .tabItem { Label("Browse", systemImage: "safari") }

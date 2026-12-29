@@ -18,6 +18,7 @@ final class Book {
 
     var sourceURL: String? = nil
     var chapterCount: Int = 0
+    var currentChapter: Int = 0
     
     var coverURL: URL? {
         coverFileName.map { Book.coversFolder.appendingPathComponent($0) }

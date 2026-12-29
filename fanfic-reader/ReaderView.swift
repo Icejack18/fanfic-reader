@@ -10,6 +10,7 @@ final class ReaderModel: ObservableObject {
     @Published var navigator: EPUBNavigatorViewController?
     @Published var errorMessage: String?
     @Published var ttsState: PublicationSpeechSynthesizer.State = .stopped
+    @Published var chapterIndex: Int?
 
     @Published var rate: Double = UserDefaults.standard.object(forKey: "ttsRate") as? Double ?? 1.0 {
         didSet {
@@ -29,6 +30,7 @@ final class ReaderModel: ObservableObject {
     private var lastUtteranceText: String?
     var currentLocator: Locator?
     private var book: Book?
+    private let nowPlaying = NowPlayingController()
 
     var isSpeaking: Bool {
         if case .playing = ttsState { return true }
@@ -50,6 +52,12 @@ final class ReaderModel: ObservableObject {
             return
         }
         synthesizer.config.voices = [voice.language.removingRegion(): voice.id]
+    }
+    
+    static func chapterNumber(from href: String) -> Int? {
+        guard let range = href.range(of: #"chapter-(\d+)\.xhtml"#, options: .regularExpression)
+        else { return nil }
+        return Int(href[range].filter(\.isNumber))
     }
     
     func open(book: Book) async {
@@ -90,6 +98,26 @@ final class ReaderModel: ObservableObject {
                     synthesizer?.delegate = self
                     synthesizer?.config.speed = rate
                     applyVoice()
+                    nowPlaying.activate(
+                        actions: .init(
+                            play: { [weak self] in
+                                guard let self, !self.isSpeaking else { return }
+                                Task { await self.toggleSpeech() }
+                            },
+                            pause: { [weak self] in
+                                guard let self, self.isSpeaking else { return }
+                                self.synthesizer?.pauseOrResume()
+                            },
+                            toggle: { [weak self] in
+                                guard let self else { return }
+                                Task { await self.toggleSpeech() }
+                            },
+                            next: { [weak self] in self?.synthesizer?.next() },
+                            previous: { [weak self] in self?.synthesizer?.previous() }
+                        ),
+                        bookTitle: book.title,
+                        cover: book.coverURL.flatMap { UIImage(contentsOfFile: $0.path) }
+                    )
 
                     navigator = nav
                 } catch {
@@ -117,6 +145,12 @@ final class ReaderModel: ObservableObject {
     func stopSpeech() {
         synthesizer?.stop()
         navigator?.apply(decorations: [], in: "tts")
+        nowPlaying.clearInfo()
+    }
+    
+    func shutdown() {
+        stopSpeech()
+        nowPlaying.deactivate()
     }
 }
 
@@ -125,6 +159,10 @@ extension ReaderModel: EPUBNavigatorDelegate {
         currentLocator = locator
         book?.lastLocation = try? locator.jsonString()
         book?.progress = locator.locations.totalProgression ?? 0
+        if let number = Self.chapterNumber(from: locator.href.string) {
+            chapterIndex = number
+            book?.currentChapter = number
+        }
     }
 
     func navigator(_ navigator: Navigator, presentError error: NavigatorError) {
@@ -147,10 +185,12 @@ extension ReaderModel: PublicationSpeechSynthesizerDelegate {
         guard let utterance else {
             navigator?.apply(decorations: [], in: "tts")
             lastUtteranceText = nil
+            nowPlaying.clearInfo()
             return
         }
 
         book?.audioLocation = try? utterance.locator.jsonString()
+        nowPlaying.update(chapter: utterance.locator.title, isPlaying: isSpeaking)
 
         navigator?.apply(
             decorations: [Decoration(id: "tts", locator: utterance.locator,
@@ -200,6 +240,17 @@ struct ReaderView: View {
                 ProgressView("Opening…")
             }
         }
+        .overlay(alignment: .bottom) {
+            if book.chapterCount > 0, let number = model.chapterIndex {
+                Text("Chapter \(number) of \(book.chapterCount)")
+                    .font(.caption.weight(.medium))
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 5)
+                    .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.bottom, 10)
+                    .allowsHitTesting(false)
+            }
+        }
         .navigationTitle(book.title)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
@@ -230,7 +281,7 @@ struct ReaderView: View {
         }
         .sheet(isPresented: $showSpeech) { SpeechSettingsView(model: model) }
         .task { await model.open(book: book) }
-        .onDisappear { model.stopSpeech() }
+        .onDisappear { model.shutdown() }
     }
 
     private func addBookmark() {

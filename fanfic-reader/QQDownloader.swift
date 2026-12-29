@@ -77,6 +77,21 @@ struct QQDownloader {
                      chapters: chapters)
     }
 
+    func countChapters(threadBase: URL) async throws -> Int {
+        let firstURL = URL(string: threadBase.absoluteString + "reader/")!
+        let firstDoc = try SwiftSoup.parse(try await fetch(firstURL))
+        let totalPages = pageCount(in: firstDoc)
+        let perPage = try firstDoc.select("article.hasThreadmark").size()
+        guard perPage > 0 else { throw QQError.noChapters }
+        guard totalPages > 1 else { return perPage }
+
+        try await Task.sleep(for: .seconds(delaySeconds))
+        let lastURL = URL(string: threadBase.absoluteString + "reader/page-\(totalPages)")!
+        let lastDoc = try SwiftSoup.parse(try await fetch(lastURL))
+        let lastCount = try lastDoc.select("article.hasThreadmark").size()
+        return (totalPages - 1) * perPage + lastCount
+    }
+    
     private func fetch(_ url: URL) async throws -> String {
         var request = URLRequest(url: url)
         request.allHTTPHeaderFields = headers
