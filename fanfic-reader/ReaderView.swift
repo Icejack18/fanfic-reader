@@ -31,6 +31,38 @@ final class ReaderModel: ObservableObject {
     var currentLocator: Locator?
     private var book: Book?
     private let nowPlaying = NowPlayingController()
+    
+    private struct SkipTarget {
+        let context: String
+        let before: String
+        let highlight: String
+        var skipsLeft: Int
+    }
+    private var skipTarget: SkipTarget?
+
+    static func collapse(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    }
+
+    private func shouldSkipToSelection(_ utterance: PublicationSpeechSynthesizer.Utterance) -> Bool {
+        guard var target = skipTarget else { return false }
+        guard target.skipsLeft > 0 else { skipTarget = nil; return false }
+
+        let text = Self.collapse(utterance.text).trimmingCharacters(in: .whitespaces)
+        let position = target.before.count
+
+        if !text.isEmpty, let range = target.context.range(of: text) {
+            let upper = target.context.distance(from: target.context.startIndex, to: range.upperBound)
+            if upper > position { skipTarget = nil; return false }
+        } else {
+            let tail = String(target.before.suffix(12))
+            if text.contains(tail + target.highlight) { skipTarget = nil; return false }
+        }
+
+        target.skipsLeft -= 1
+        skipTarget = target
+        return true
+    }
 
     var isSpeaking: Bool {
         if case .playing = ttsState { return true }
@@ -148,6 +180,7 @@ final class ReaderModel: ObservableObject {
         synthesizer?.stop()
         navigator?.apply(decorations: [], in: "tts")
         nowPlaying.clearInfo()
+        skipTarget = nil
     }
     
     func shutdown() {
@@ -164,6 +197,16 @@ final class ReaderModel: ObservableObject {
     func skipPrevious() { synthesizer?.previous() }
     
     func speak(from locator: Locator) {
+        let before = Self.collapse(locator.text.before ?? "")
+        let highlight = Self.collapse(locator.text.highlight ?? "")
+        let after = Self.collapse(locator.text.after ?? "")
+
+        skipTarget = highlight.isEmpty ? nil : SkipTarget(
+            context: before + highlight + after,
+            before: before,
+            highlight: highlight,
+            skipsLeft: 15
+        )
         synthesizer?.stop()
         synthesizer?.start(from: locator)
     }
@@ -201,6 +244,11 @@ extension ReaderModel: PublicationSpeechSynthesizerDelegate {
             navigator?.apply(decorations: [], in: "tts")
             lastUtteranceText = nil
             nowPlaying.clearInfo()
+            return
+        }
+        
+        if case .playing = state, shouldSkipToSelection(utterance) {
+            Task { @MainActor in self.synthesizer?.next() }
             return
         }
 

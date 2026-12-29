@@ -132,6 +132,45 @@ struct QQDownloader {
         }
 
         doc.outputSettings().syntax(syntax: .xml)
-        return try el.html()
+        return try paragraphs(from: el)
+            .replacingOccurrences(of: "<br>", with: "<br/>")
+            .replacingOccurrences(of: "<hr>", with: "<hr/>")
+            .replacingOccurrences(of: "&nbsp;", with: "&#160;")
     }
+    
+    private func paragraphs(from container: Element) throws -> String {
+        var out = ""
+        var current = ""
+
+        func flush() {
+            let text = current.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !text.isEmpty { out += "<p>\(text)</p>\n" }
+            current = ""
+        }
+
+        for node in container.getChildNodes() {
+            if let element = node as? Element {
+                switch element.tagName().lowercased() {
+                case "br":
+                    flush()
+                case "div":
+                    flush()
+                    out += try paragraphs(from: element)
+                case "blockquote":
+                    flush()
+                    out += "<blockquote>\n" + (try paragraphs(from: element)) + "</blockquote>\n"
+                case "p", "ul", "ol", "table", "hr", "pre", "h1", "h2", "h3", "h4", "h5", "h6":
+                    flush()
+                    out += try element.outerHtml() + "\n"
+                default:
+                    current += try element.outerHtml()
+                }
+            } else if let text = node as? TextNode {
+                current += try text.outerHtml()
+            }
+        }
+        flush()
+        return out
+    }
+
 }

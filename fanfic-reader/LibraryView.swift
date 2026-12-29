@@ -31,9 +31,12 @@ struct LibraryView: View {
                                 ReaderView(book: book)
                             } label: {
                                 BookRow(book: book)
+                            }.contextMenu {
+                                Button("Re-download", systemImage: "arrow.clockwise") { redownload(book) }
                             }
                         }
                         .onDelete(perform: delete)
+                        
                     }
                 }
             }
@@ -88,6 +91,20 @@ struct LibraryView: View {
         }
     }
 
+    private func redownload(_ book: Book) {
+        guard let source = book.sourceURL, let base = URL(string: source) else { return }
+        isChecking = true
+        Task {
+            if let story = await browser.downloadStory(from: base) {
+                _ = try? await LibrarySaver.save(story, books: books, context: context)
+                updateMessage = "Rebuilt “\(story.title)”."
+            } else {
+                updateMessage = "Re-download failed. Are you logged in on the Browse tab?"
+            }
+            isChecking = false
+        }
+    }
+    
     private func checkForUpdates() {
         isChecking = true
         Task {
