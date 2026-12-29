@@ -36,32 +36,77 @@ final class ReaderModel: ObservableObject {
         let context: String
         let before: String
         let highlight: String
+        let selection: Locator
+        let attempt: Int
         var skipsLeft: Int
     }
     private var skipTarget: SkipTarget?
+    private static let margins: [Double] = [0.05, 0.15, 0.35]
 
-    static func collapse(_ text: String) -> String {
-        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
+    private enum SkipDecision {
+        case play
+        case skip
+        case restart(Locator, Int)
     }
 
-    private func shouldSkipToSelection(_ utterance: PublicationSpeechSynthesizer.Utterance) -> Bool {
-        guard var target = skipTarget else { return false }
-        guard target.skipsLeft > 0 else { skipTarget = nil; return false }
+    private func skipDecision(for utterance: PublicationSpeechSynthesizer.Utterance) -> SkipDecision {
+        guard var target = skipTarget else { return .play }
 
         let text = Self.collapse(utterance.text).trimmingCharacters(in: .whitespaces)
         let position = target.before.count
 
         if !text.isEmpty, let range = target.context.range(of: text) {
             let upper = target.context.distance(from: target.context.startIndex, to: range.upperBound)
-            if upper > position { skipTarget = nil; return false }
+            if upper > position { skipTarget = nil; return .play }
         } else {
             let tail = String(target.before.suffix(12))
-            if text.contains(tail + target.highlight) { skipTarget = nil; return false }
+            if text.contains(tail + target.highlight) { skipTarget = nil; return .play }
+        }
+
+        let crossedChapter = utterance.locator.href.string != target.selection.href.string
+        if crossedChapter || target.skipsLeft <= 0 {
+            skipTarget = nil
+            if target.attempt + 1 < Self.margins.count {
+                return .restart(target.selection, target.attempt + 1)
+            }
+            return .play
         }
 
         target.skipsLeft -= 1
         skipTarget = target
-        return true
+        return .skip
+    }
+
+    func speak(from selection: Locator) {
+        begin(selection, attempt: 0)
+    }
+
+    private func begin(_ selection: Locator, attempt: Int) {
+        let before = Self.collapse(selection.text.before ?? "")
+        let highlight = Self.collapse(selection.text.highlight ?? "")
+        let after = Self.collapse(selection.text.after ?? "")
+
+        skipTarget = highlight.isEmpty ? nil : SkipTarget(
+            context: before + highlight + after,
+            before: before,
+            highlight: highlight,
+            selection: selection,
+            attempt: attempt,
+            skipsLeft: 40
+        )
+
+        var start = selection
+        if let progression = selection.locations.progression {
+            let margin = Self.margins[min(attempt, Self.margins.count - 1)]
+            start = selection.copy(locations: { $0.progression = max(0, progression - margin) })
+        }
+
+        synthesizer?.stop()
+        synthesizer?.start(from: start)
+    }
+
+    static func collapse(_ text: String) -> String {
+        text.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression)
     }
 
     var isSpeaking: Bool {
@@ -169,8 +214,17 @@ final class ReaderModel: ObservableObject {
     func toggleSpeech() async {
         switch ttsState {
         case .stopped:
-            let start = await navigator?.firstVisibleElementLocator() ?? currentLocator
-            synthesizer?.start(from: start)
+            guard let current = currentLocator else { return }
+            skipTarget = nil
+            let chapterStart = current.copy(
+                locations: {
+                    $0.progression = 0
+                    $0.totalProgression = nil
+                    $0.position = nil
+                },
+                text: { $0 = Locator.Text() }
+            )
+            synthesizer?.start(from: chapterStart)
         case .playing, .paused:
             synthesizer?.pauseOrResume()
         }
@@ -195,21 +249,6 @@ final class ReaderModel: ObservableObject {
 
     func skipNext() { synthesizer?.next() }
     func skipPrevious() { synthesizer?.previous() }
-    
-    func speak(from locator: Locator) {
-        let before = Self.collapse(locator.text.before ?? "")
-        let highlight = Self.collapse(locator.text.highlight ?? "")
-        let after = Self.collapse(locator.text.after ?? "")
-
-        skipTarget = highlight.isEmpty ? nil : SkipTarget(
-            context: before + highlight + after,
-            before: before,
-            highlight: highlight,
-            skipsLeft: 15
-        )
-        synthesizer?.stop()
-        synthesizer?.start(from: locator)
-    }
 }
 
 extension ReaderModel: EPUBNavigatorDelegate {
@@ -247,9 +286,17 @@ extension ReaderModel: PublicationSpeechSynthesizerDelegate {
             return
         }
         
-        if case .playing = state, shouldSkipToSelection(utterance) {
-            Task { @MainActor in self.synthesizer?.next() }
-            return
+        if case .playing = state {
+            switch skipDecision(for: utterance) {
+            case .play:
+                break
+            case .skip:
+                Task { @MainActor in self.synthesizer?.next() }
+                return
+            case .restart(let selection, let attempt):
+                Task { @MainActor in self.begin(selection, attempt: attempt) }
+                return
+            }
         }
 
         book?.audioLocation = try? utterance.locator.jsonString()
