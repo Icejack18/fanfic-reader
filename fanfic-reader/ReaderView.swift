@@ -87,10 +87,17 @@ final class ReaderModel: ObservableObject {
             case .success(let publication):
                 do {
                     let saved = book.lastLocation.flatMap { try? Locator(jsonString: $0) }
+                    var config = EPUBNavigatorViewController.Configuration(
+                        preferences: EPUBPreferences(scroll: true)
+                    )
+                    config.editingActions = [
+                        EditingAction(title: "Read from here",
+                                      action: #selector(ReaderContainerViewController.readFromHere(_:)))
+                    ]
                     let nav = try EPUBNavigatorViewController(
                         publication: publication,
                         initialLocation: saved,
-                        config: .init(preferences: EPUBPreferences(scroll: true)),
+                        config: config
                     )
                     nav.delegate = self
 
@@ -130,13 +137,8 @@ final class ReaderModel: ObservableObject {
     func toggleSpeech() async {
         switch ttsState {
         case .stopped:
-            if let json = book?.audioLocation, let saved = try? Locator(jsonString: json) {
-                await navigator?.go(to: saved)
-                synthesizer?.start(from: saved)
-            } else {
-                let start = await navigator?.firstVisibleElementLocator()
-                synthesizer?.start(from: start)
-            }
+            let start = await navigator?.firstVisibleElementLocator() ?? currentLocator
+            synthesizer?.start(from: start)
         case .playing, .paused:
             synthesizer?.pauseOrResume()
         }
@@ -151,6 +153,19 @@ final class ReaderModel: ObservableObject {
     func shutdown() {
         stopSpeech()
         nowPlaying.deactivate()
+    }
+    
+    var isTTSActive: Bool {
+        if case .stopped = ttsState { return false }
+        return true
+    }
+
+    func skipNext() { synthesizer?.next() }
+    func skipPrevious() { synthesizer?.previous() }
+    
+    func speak(from locator: Locator) {
+        synthesizer?.stop()
+        synthesizer?.start(from: locator)
     }
 }
 
@@ -214,10 +229,44 @@ extension ReaderModel: PublicationSpeechSynthesizerDelegate {
     }
 }
 
+final class ReaderContainerViewController: UIViewController {
+    let navigator: EPUBNavigatorViewController
+    var onReadFromHere: ((Locator) -> Void)?
+
+    init(navigator: EPUBNavigatorViewController) {
+        self.navigator = navigator
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        addChild(navigator)
+        navigator.view.frame = view.bounds
+        navigator.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(navigator.view)
+        navigator.didMove(toParent: self)
+    }
+
+    @objc func readFromHere(_ sender: Any?) {
+        guard let selection = navigator.currentSelection else { return }
+        navigator.clearSelection()
+        onReadFromHere?(selection.locator)
+    }
+}
+
 struct NavigatorWrapper: UIViewControllerRepresentable {
     let navigator: EPUBNavigatorViewController
-    func makeUIViewController(context: Context) -> EPUBNavigatorViewController { navigator }
-    func updateUIViewController(_ vc: EPUBNavigatorViewController, context: Context) {}
+    let onReadFromHere: (Locator) -> Void
+
+    func makeUIViewController(context: Context) -> ReaderContainerViewController {
+        let vc = ReaderContainerViewController(navigator: navigator)
+        vc.onReadFromHere = onReadFromHere
+        return vc
+    }
+
+    func updateUIViewController(_ vc: ReaderContainerViewController, context: Context) {}
 }
 
 struct ReaderView: View {
@@ -232,7 +281,10 @@ struct ReaderView: View {
     var body: some View {
         Group {
             if let navigator = model.navigator {
-                NavigatorWrapper(navigator: navigator).ignoresSafeArea(edges: .bottom)
+                NavigatorWrapper(navigator: navigator) { locator in
+                    model.speak(from: locator)
+                }
+                .ignoresSafeArea(edges: .bottom)
             } else if let error = model.errorMessage {
                 ContentUnavailableView("Error", systemImage: "exclamationmark.triangle",
                                        description: Text(error))
@@ -241,25 +293,34 @@ struct ReaderView: View {
             }
         }
         .overlay(alignment: .bottom) {
+            if model.isTTSActive {
+                TTSControlBar(model: model)
+                    .padding(.bottom, 10)
+            }
+        }
+        .overlay(alignment: .bottomLeading) {
             if book.chapterCount > 0, let number = model.chapterIndex {
-                Text("Chapter \(number) of \(book.chapterCount)")
+                Text("\(number)/\(book.chapterCount) ch.")
                     .font(.caption.weight(.medium))
-                    .padding(.horizontal, 12)
+                    .monospacedDigit()
+                    .padding(.horizontal, 10)
                     .padding(.vertical, 5)
                     .background(.ultraThinMaterial, in: Capsule())
+                    .padding(.leading, 12)
                     .padding(.bottom, 10)
                     .allowsHitTesting(false)
             }
         }
         .navigationTitle(book.title)
+        .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                Button(model.isSpeaking ? "Pause" : "Listen",
-                       systemImage: model.isSpeaking ? "pause.fill" : "play.fill") {
-                    Task { await model.toggleSpeech() }
+                if !model.isTTSActive {
+                    Button("Listen", systemImage: "play.fill") {
+                        Task { await model.toggleSpeech() }
+                    }
                 }
-                Button("Stop", systemImage: "stop.fill") { model.stopSpeech() }
                 Button("Speech settings", systemImage: "speaker.wave.2") { showSpeech = true }
                 Button("Add bookmark", systemImage: "bookmark") {
                     noteText = ""
@@ -357,5 +418,26 @@ struct SpeechSettingsView: View {
             .navigationTitle("Speech")
         }
         .presentationDetents([.medium])
+    }
+}
+
+struct TTSControlBar: View {
+    @ObservedObject var model: ReaderModel
+
+    var body: some View {
+        HStack(spacing: 24) {
+            Button { model.skipPrevious() } label: { Image(systemName: "backward.fill") }
+            Button { Task { await model.toggleSpeech() } } label: {
+                Image(systemName: model.isSpeaking ? "pause.fill" : "play.fill")
+                    .font(.title2)
+            }
+            Button { model.skipNext() } label: { Image(systemName: "forward.fill") }
+            Button { model.stopSpeech() } label: { Image(systemName: "stop.fill") }
+        }
+        .font(.title3)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 14)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(radius: 4)
     }
 }
