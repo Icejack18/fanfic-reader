@@ -4,6 +4,7 @@ import Combine
 import ReadiumShared
 import ReadiumStreamer
 import ReadiumNavigator
+import WebKit
 
 @MainActor
 final class ReaderModel: ObservableObject {
@@ -11,6 +12,7 @@ final class ReaderModel: ObservableObject {
     @Published var errorMessage: String?
     @Published var ttsState: PublicationSpeechSynthesizer.State = .stopped
     @Published var chapterIndex: Int?
+    @Published var chapterProgress: Double = 0
 
     @Published var rate: Double = UserDefaults.standard.object(forKey: "ttsRate") as? Double ?? 1.0 {
         didSet {
@@ -238,6 +240,7 @@ final class ReaderModel: ObservableObject {
     }
     
     func shutdown() {
+        stopTrackingScroll()
         stopSpeech()
         nowPlaying.deactivate()
     }
@@ -249,6 +252,60 @@ final class ReaderModel: ObservableObject {
 
     func skipNext() { synthesizer?.next() }
     func skipPrevious() { synthesizer?.previous() }
+    
+    private var progressTimer: Timer?
+
+    func startTrackingScroll() {
+        progressTimer?.invalidate()
+        let timer = Timer(timeInterval: 0.02, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.pollScroll() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        progressTimer = timer
+    }
+
+    func stopTrackingScroll() {
+        progressTimer?.invalidate()
+        progressTimer = nil
+    }
+
+    private func pollScroll() {
+        guard let root = navigator?.view, let web = Self.visibleWebView(in: root) else { return }
+        let (top, range) = Self.scrollRange(of: web.scrollView)
+        guard range > 1 else { return }
+        let value = min(max((web.scrollView.contentOffset.y - top) / range, 0), 1)
+        if abs(value - chapterProgress) > 0.002 { chapterProgress = value }
+    }
+
+    func seek(toProgression value: Double) {
+        guard let root = navigator?.view, let web = Self.visibleWebView(in: root) else { return }
+        let scroll = web.scrollView
+        let (top, range) = Self.scrollRange(of: scroll)
+        guard range > 1 else { return }
+        scroll.setContentOffset(CGPoint(x: scroll.contentOffset.x, y: top + value * range), animated: false)
+        chapterProgress = value
+    }
+
+    private static func scrollRange(of scroll: UIScrollView) -> (top: CGFloat, range: CGFloat) {
+        let top = -scroll.adjustedContentInset.top
+        let bottom = scroll.contentSize.height - scroll.bounds.height + scroll.adjustedContentInset.bottom
+        return (top, bottom - top)
+    }
+
+    private static func visibleWebView(in root: UIView) -> WKWebView? {
+        var found: WKWebView?
+        func walk(_ view: UIView) {
+            if let web = view as? WKWebView, let window = web.window, !web.isHidden, web.alpha > 0.01 {
+                let frame = web.convert(web.bounds, to: nil)
+                let center = CGPoint(x: window.bounds.midX, y: window.bounds.midY)
+                if frame.contains(center) { found = web }
+            }
+            view.subviews.forEach(walk)
+        }
+        walk(root)
+        return found
+    }
+
 }
 
 extension ReaderModel: EPUBNavigatorDelegate {
@@ -256,6 +313,7 @@ extension ReaderModel: EPUBNavigatorDelegate {
         currentLocator = locator
         book?.lastLocation = try? locator.jsonString()
         book?.progress = locator.locations.totalProgression ?? 0
+        
         if let number = Self.chapterNumber(from: locator.href.string) {
             chapterIndex = number
             book?.currentChapter = number
@@ -406,6 +464,15 @@ struct ReaderView: View {
                     .allowsHitTesting(false)
             }
         }
+        .overlay(alignment: .trailing) {
+            if model.navigator != nil {
+                ChapterScrubber(progress: model.chapterProgress) { value in
+                    model.seek(toProgression: value)
+                }
+                .padding(.top, 12)
+                .padding(.bottom, 60)
+            }
+        }
         .navigationTitle(book.title)
         .toolbar(.hidden, for: .tabBar)
         .navigationBarTitleDisplayMode(.inline)
@@ -436,6 +503,7 @@ struct ReaderView: View {
             }
         }
         .sheet(isPresented: $showSpeech) { SpeechSettingsView(model: model) }
+        .onAppear { model.startTrackingScroll() }
         .task { await model.open(book: book) }
         .onDisappear { model.shutdown() }
     }
@@ -534,5 +602,58 @@ struct TTSControlBar: View {
         .padding(.vertical, 14)
         .background(.regularMaterial, in: Capsule())
         .shadow(radius: 4)
+    }
+}
+
+struct ChapterScrubber: View {
+    let progress: Double
+    let onSeek: (Double) -> Void
+
+    @State private var isDragging = false
+    @State private var dragValue = 0.0
+    private let thumbHeight: CGFloat = 40
+
+    var body: some View {
+        GeometryReader { geo in
+            let travel = max(geo.size.height - thumbHeight, 1)
+            let shown = min(max(isDragging ? dragValue : progress, 0), 1)
+
+            ZStack(alignment: .topTrailing) {
+                Capsule()
+                    .fill(.ultraThinMaterial)
+                    .overlay(Capsule().stroke(Color.secondary.opacity(0.4), lineWidth: 1))
+                    .frame(width: 12)
+                    .frame(maxHeight: .infinity)
+                    .padding(.trailing, 6)
+
+                Capsule()
+                    .fill(Color.accentColor.opacity(isDragging ? 1 : 0.75))
+                    .frame(width: 12, height: thumbHeight)
+                    .padding(.trailing, 6)
+                    .offset(y: shown * travel)
+
+                if isDragging {
+                    Text("\(Int(shown * 100))%")
+                        .font(.caption.weight(.semibold))
+                        .monospacedDigit()
+                        .padding(.horizontal, 8)
+                        .padding(.vertical, 4)
+                        .background(.regularMaterial, in: Capsule())
+                        .offset(x: -26, y: shown * travel + (thumbHeight - 24) / 2)
+                }
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { value in
+                        isDragging = true
+                        dragValue = min(max((value.location.y - thumbHeight / 2) / travel, 0), 1)
+                        onSeek(dragValue)
+                    }
+                    .onEnded { _ in isDragging = false }
+            )
+        }
+        .frame(width: 32)
     }
 }
