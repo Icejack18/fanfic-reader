@@ -1,10 +1,7 @@
 import SwiftUI
 import SwiftData
-import Combine
 import ReadiumShared
-import ReadiumStreamer
 import ReadiumNavigator
-import WebKit
 
 struct ReaderView: View {
     let book: Book
