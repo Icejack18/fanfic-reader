@@ -14,6 +14,7 @@ enum LibrarySaver {
             existing.title = story.title
             existing.author = story.author
             existing.chapterCount = story.chapters.count
+            existing.chapterTitles = story.chapters.map(\.title)
             if existing.coverFileName == nil {
                 existing.coverFileName = CoverGenerator.makeCover(title: story.title, author: story.author)
             }
@@ -22,6 +23,7 @@ enum LibrarySaver {
             let book = Book(title: story.title, author: story.author, fileName: fileName)
             book.sourceURL = source
             book.chapterCount = story.chapters.count
+            book.chapterTitles = story.chapters.map(\.title)
             book.coverFileName = CoverGenerator.makeCover(title: story.title, author: story.author)
             context.insert(book)
             return "Added “\(story.title)”: \(story.chapters.count) chapters."

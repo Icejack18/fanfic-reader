@@ -14,6 +14,8 @@ final class Book {
     @Relationship(deleteRule: .cascade, inverse: \Bookmark.book)
     var bookmarks: [Bookmark] = []
     
+    var chapterTitles: [String] = []
+    
     var coverFileName: String? = nil
 
     var sourceURL: String? = nil

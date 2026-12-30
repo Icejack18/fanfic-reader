@@ -13,6 +13,7 @@ final class ReaderModel: ObservableObject {
     @Published var ttsState: PublicationSpeechSynthesizer.State = .stopped
     @Published var chapterIndex: Int?
     @Published var chapterProgress: Double = 0
+    @Published var chapterLinks: [ReadiumShared.Link] = []
 
     @Published var rate: Double = UserDefaults.standard.object(forKey: "ttsRate") as? Double ?? 1.0 {
         didSet {
@@ -164,6 +165,7 @@ final class ReaderModel: ObservableObject {
             case .failure(let error):
                 errorMessage = "Could not open book: \(error)"
             case .success(let publication):
+                chapterLinks = publication.readingOrder
                 do {
                     let saved = book.lastLocation.flatMap { try? Locator(jsonString: $0) }
                     var config = EPUBNavigatorViewController.Configuration(
@@ -211,6 +213,21 @@ final class ReaderModel: ObservableObject {
                 }
             }
         }
+    }
+
+    func chapterEntries() -> [ChapterEntry] {
+        chapterLinks.enumerated().map { index, link in
+            let saved = (book?.chapterTitles.indices.contains(index) == true) ? book?.chapterTitles[index] : nil
+            let title = (saved?.isEmpty == false ? saved : nil) ?? link.title ?? "Chapter \(index + 1)"
+            return ChapterEntry(id: index, title: title)
+        }
+    }
+
+    func goToChapter(at index: Int) {
+        guard let navigator, chapterLinks.indices.contains(index) else { return }
+        stopSpeech()
+        let link = chapterLinks[index]
+        Task { _ = await navigator.go(to: link) }
     }
 
     func toggleSpeech() async {
@@ -430,6 +447,7 @@ struct ReaderView: View {
     @State private var showSpeech = false
     @State private var showAddNote = false
     @State private var noteText = ""
+    @State private var showChapters = false
 
     var body: some View {
         Group {
@@ -489,6 +507,7 @@ struct ReaderView: View {
                     showAddNote = true
                 }
                 Button("Bookmarks", systemImage: "list.bullet") { showBookmarks = true }
+                Button("Chapters", systemImage: "list.number") { showChapters = true }
             }
         }
         .alert("New bookmark", isPresented: $showAddNote) {
@@ -503,6 +522,13 @@ struct ReaderView: View {
             }
         }
         .sheet(isPresented: $showSpeech) { SpeechSettingsView(model: model) }
+        .sheet(isPresented: $showChapters) {
+            ChapterListView(
+                entries: model.chapterEntries(),
+                currentIndex: model.chapterIndex.map { $0 - 1 },
+                onSelect: { model.goToChapter(at: $0) }
+            )
+        }
         .onAppear { model.startTrackingScroll() }
         .task { await model.open(book: book) }
         .onDisappear { model.shutdown() }
@@ -655,5 +681,49 @@ struct ChapterScrubber: View {
             )
         }
         .frame(width: 32)
+    }
+}
+
+struct ChapterEntry: Identifiable {
+    let id: Int
+    let title: String
+}
+
+struct ChapterListView: View {
+    let entries: [ChapterEntry]
+    let currentIndex: Int?
+    let onSelect: (Int) -> Void
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            ScrollViewReader { proxy in
+                List(entries) { entry in
+                    Button {
+                        onSelect(entry.id)
+                        dismiss()
+                    } label: {
+                        HStack {
+                            Text(entry.title)
+                                .foregroundStyle(entry.id == currentIndex ? Color.accentColor : Color.primary)
+                            Spacer()
+                            if entry.id == currentIndex {
+                                Image(systemName: "book.fill").foregroundStyle(Color.accentColor)
+                            }
+                        }
+                    }
+                }
+                .onAppear {
+                    if let currentIndex {
+                        DispatchQueue.main.async { proxy.scrollTo(currentIndex, anchor: .center) }
+                    }
+                }
+            }
+            .navigationTitle("Chapters")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarTrailing) { Button("Done") { dismiss() } }
+            }
+        }
     }
 }
