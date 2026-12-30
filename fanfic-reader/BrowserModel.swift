@@ -9,7 +9,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     @Published var currentURL: URL?
     @Published var canGoBack = false
     @Published var isLoading = false
-    @Published var testResult: String?
+    @Published var statusMessage: String?
 
     @Published var progressText: String?
     
@@ -39,7 +39,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
 
     func downloadStory(from base: URL? = nil) async -> Story? {
         guard let base = base ?? threadBaseURL else {
-            testResult = "Open a story thread first."
+            statusMessage = "Open a story thread first."
             return nil
         }
         let downloader = await makeDownloader()
@@ -51,7 +51,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
             return story
         } catch {
             progressText = nil
-            testResult = "Download failed: \(error.localizedDescription)"
+            statusMessage = "Download failed: \(error.localizedDescription)"
             return nil
         }
     }
@@ -86,40 +86,6 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
         return URL(string: String(url[range]))
     }
 
-    // MARK: Milestone test
-
-    func testReaderFetch() async {
-        guard let base = threadBaseURL else {
-            testResult = "Open a story thread first."
-            return
-        }
-        let readerURL = base.appendingPathComponent("reader")
-
-        let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
-        let userAgent = (try? await webView.evaluateJavaScript("navigator.userAgent")) as? String
-
-        var request = URLRequest(url: readerURL)
-        request.allHTTPHeaderFields = HTTPCookie.requestHeaderFields(with: cookies)
-        if let userAgent { request.setValue(userAgent, forHTTPHeaderField: "User-Agent") }
-
-        do {
-            let (data, response) = try await URLSession.shared.data(for: request)
-            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
-            let html = String(decoding: data, as: UTF8.self)
-            let posts = html.components(separatedBy: "message-body").count - 1
-            let loggedOut = html.contains("You must be logged in")
-            testResult = """
-            URL: \(readerURL.absoluteString)
-            Status: \(status)
-            Size: \(data.count / 1024) KB
-            'message-body' matches: \(posts)
-            Login prompt present: \(loggedOut)
-            Cookies sent: \(cookies.count)
-            """
-        } catch {
-            testResult = "Request failed: \(error.localizedDescription)"
-        }
-    }
 }
 
 struct WebViewContainer: UIViewRepresentable {

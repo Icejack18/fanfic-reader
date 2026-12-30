@@ -33,22 +33,22 @@ struct BrowserView: View {
                     }
                 }
                 .overlay(alignment: .bottom) { if let text = model.progressText { Text(text).padding().background(.thinMaterial, in: Capsule()) } }
-                .alert("Reader test", isPresented: Binding(
-                    get: { model.testResult != nil },
-                    set: { if !$0 { model.testResult = nil } }
+                .alert("Browse", isPresented: Binding(
+                    get: { model.statusMessage != nil },
+                    set: { if !$0 { model.statusMessage = nil } }
                 )) {
                     Button("OK", role: .cancel) {}
                 } message: {
-                    Text(model.testResult ?? "")
+                    Text(model.statusMessage ?? "")
                 }
         }
     }
     
     private func saveToLibrary(_ story: Story) async {
         do {
-            model.testResult = try await LibrarySaver.save(story, books: books, context: context)
+            model.statusMessage = try await LibrarySaver.save(story, books: books, context: context)
         } catch {
-            model.testResult = "Saving failed: \(error.localizedDescription)"
+            model.statusMessage = "Saving failed: \(error.localizedDescription)"
         }
     }
 

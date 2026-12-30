@@ -9,7 +9,6 @@ final class Book {
     var dateAdded: Date
     var lastLocation: String? = nil
     var progress: Double = 0
-    var audioLocation: String? = nil
     
     @Relationship(deleteRule: .cascade, inverse: \Bookmark.book)
     var bookmarks: [Bookmark] = []
