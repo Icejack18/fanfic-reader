@@ -33,10 +33,13 @@ struct LibraryView: View {
                                 BookRow(book: book)
                             }.contextMenu {
                                 Button("Re-download", systemImage: "arrow.clockwise") { redownload(book) }
+                                ShareLink(item: EPUBExport(sourceURL: book.fileURL, title: book.title),
+                                          preview: SharePreview(book.title)) {
+                                    Label("Export EPUB", systemImage: "square.and.arrow.up")
+                                }
                             }
                         }
                         .onDelete(perform: delete)
-                        
                     }
                 }
             }

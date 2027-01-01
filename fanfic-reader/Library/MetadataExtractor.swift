@@ -12,20 +12,7 @@ enum MetadataExtractor {
     static func extract(from fileURL: URL) async -> ImportedMetadata {
         var result = ImportedMetadata()
 
-        let httpClient = DefaultHTTPClient()
-        let assetRetriever = AssetRetriever(httpClient: httpClient)
-        let opener = PublicationOpener(
-            parser: DefaultPublicationParser(
-                httpClient: httpClient,
-                assetRetriever: assetRetriever,
-                pdfFactory: DefaultPDFDocumentFactory()
-            )
-        )
-
-        guard let url = fileURL.anyURL.absoluteURL,
-              case .success(let asset) = await assetRetriever.retrieve(url: url),
-              case .success(let publication) = await opener.open(asset: asset, allowUserInteraction: false)
-        else { return result }
+        guard let publication = try? await ReadiumLoader.open(fileURL) else { return result }
 
         result.title = publication.metadata.title
 

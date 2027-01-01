@@ -34,16 +34,23 @@ struct ReaderView: View {
             }
         }
         .overlay(alignment: .bottomLeading) {
-            if book.chapterCount > 0, let number = model.chapterIndex {
-                Text("\(number)/\(book.chapterCount) ch.")
-                    .font(.caption.weight(.medium))
-                    .monospacedDigit()
+            if model.navigator != nil {
+                Button { showChapters = true } label: {
+                    VStack(spacing: 2) {
+                        Image(systemName: "list.number").font(.title3)
+                        if book.chapterCount > 0, let number = model.chapterIndex {
+                            Text("\(number)/\(book.chapterCount) ch.")
+                                .font(.caption2.weight(.medium))
+                                .monospacedDigit()
+                        }
+                    }
                     .padding(.horizontal, 10)
-                    .padding(.vertical, 5)
-                    .background(.ultraThinMaterial, in: Capsule())
-                    .padding(.leading, 12)
-                    .padding(.bottom, 10)
-                    .allowsHitTesting(false)
+                    .padding(.vertical, 6)
+                    .background(.ultraThinMaterial, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+                .padding(.leading, 12)
+                .padding(.bottom, 10)
             }
         }
         .overlay(alignment: .trailing) {
@@ -71,7 +78,6 @@ struct ReaderView: View {
                     showAddNote = true
                 }
                 Button("Bookmarks", systemImage: "list.bullet") { showBookmarks = true }
-                Button("Chapters", systemImage: "list.number") { showChapters = true }
             }
         }
         .alert("New bookmark", isPresented: $showAddNote) {

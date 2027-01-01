@@ -2,8 +2,11 @@ import SwiftUI
 import WebKit
 import Combine
 
+// Not sure what it does
 @MainActor
 final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
+    // Variables
+    // No idea what it is (Prebuild browser view? class?)
     let webView: WKWebView
 
     @Published var currentURL: URL?
@@ -15,6 +18,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     
     private static let home = URL(string: "https://forum.questionablequesting.com/")!
 
+    /// Constructor
     override init() {
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .default()
@@ -25,31 +29,36 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
         webView.load(URLRequest(url: Self.home))
     }
 
+    /// Creates an instance of QQDownloader
     private func makeDownloader() async -> QQDownloader {
         let cookies = await webView.configuration.websiteDataStore.httpCookieStore.allCookies()
         let userAgent = (try? await webView.evaluateJavaScript("navigator.userAgent")) as? String
-        return QQDownloader(headers: HTTPCookie.requestHeaderFields(with: cookies),
-                            userAgent: userAgent)
+        return QQDownloader(headers: HTTPCookie.requestHeaderFields(with: cookies), userAgent: userAgent)
     }
 
+    /// return chapter count of the linked story
     func remoteChapterCount(for base: URL) async throws -> Int {
         let downloader = await makeDownloader()
         return try await downloader.countChapters(threadBase: base)
     }
 
+    /// Try to download the linked story
     func downloadStory(from base: URL? = nil) async -> Story? {
+        // Checks if the link is valid
         guard let base = base ?? threadBaseURL else {
             statusMessage = "Open a story thread first."
             return nil
         }
         let downloader = await makeDownloader()
         do {
+            // Tries to download the story and tracks progress with text
             let story = try await downloader.download(threadBase: base) { page, total in
                 self.progressText = "Downloading page \(page) of \(total)…"
             }
             progressText = nil
             return story
-        } catch {
+        }
+        catch {
             progressText = nil
             statusMessage = "Download failed: \(error.localizedDescription)"
             return nil

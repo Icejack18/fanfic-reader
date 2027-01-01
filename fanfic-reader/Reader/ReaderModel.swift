@@ -141,76 +141,58 @@ final class ReaderModel: ObservableObject {
     
     func open(book: Book) async {
         self.book = book
-        let httpClient = DefaultHTTPClient()
-        let assetRetriever = AssetRetriever(httpClient: httpClient)
-        let opener = PublicationOpener(
-            parser: DefaultPublicationParser(
-                httpClient: httpClient,
-                assetRetriever: assetRetriever,
-                pdfFactory: DefaultPDFDocumentFactory()
-            )
-        )
-
-        guard let url = book.fileURL.anyURL.absoluteURL else {
-            errorMessage = "Invalid file URL"
+        let publication: Publication
+        do {
+            publication = try await ReadiumLoader.open(book.fileURL)
+        } catch {
+            errorMessage = error.localizedDescription
             return
         }
+        chapterLinks = publication.readingOrder
+        do {
+            let saved = book.lastLocation.flatMap { try? Locator(jsonString: $0) }
+            var config = EPUBNavigatorViewController.Configuration(
+                preferences: EPUBPreferences(scroll: true)
+            )
+            config.editingActions = [
+                EditingAction(title: "Read from here",
+                              action: #selector(ReaderContainerViewController.readFromHere(_:)))
+            ]
+            let nav = try EPUBNavigatorViewController(
+                publication: publication,
+                initialLocation: saved,
+                config: config
+            )
+            nav.delegate = self
 
-        switch await assetRetriever.retrieve(url: url) {
-        case .failure(let error):
-            errorMessage = "Could not read file: \(error)"
-        case .success(let asset):
-            switch await opener.open(asset: asset, allowUserInteraction: false) {
-            case .failure(let error):
-                errorMessage = "Could not open book: \(error)"
-            case .success(let publication):
-                chapterLinks = publication.readingOrder
-                do {
-                    let saved = book.lastLocation.flatMap { try? Locator(jsonString: $0) }
-                    var config = EPUBNavigatorViewController.Configuration(
-                        preferences: EPUBPreferences(scroll: true)
-                    )
-                    config.editingActions = [
-                        EditingAction(title: "Read from here",
-                                      action: #selector(ReaderContainerViewController.readFromHere(_:)))
-                    ]
-                    let nav = try EPUBNavigatorViewController(
-                        publication: publication,
-                        initialLocation: saved,
-                        config: config
-                    )
-                    nav.delegate = self
+            synthesizer = PublicationSpeechSynthesizer(publication: publication)
+            synthesizer?.delegate = self
+            synthesizer?.config.speed = rate
+            applyVoice()
+            nowPlaying.activate(
+                actions: .init(
+                    play: { [weak self] in
+                        guard let self, !self.isSpeaking else { return }
+                        Task { await self.toggleSpeech() }
+                    },
+                    pause: { [weak self] in
+                        guard let self, self.isSpeaking else { return }
+                        self.synthesizer?.pauseOrResume()
+                    },
+                    toggle: { [weak self] in
+                        guard let self else { return }
+                        Task { await self.toggleSpeech() }
+                    },
+                    next: { [weak self] in self?.synthesizer?.next() },
+                    previous: { [weak self] in self?.synthesizer?.previous() }
+                ),
+                bookTitle: book.title,
+                cover: book.coverURL.flatMap { UIImage(contentsOfFile: $0.path) }
+            )
 
-                    synthesizer = PublicationSpeechSynthesizer(publication: publication)
-                    synthesizer?.delegate = self
-                    synthesizer?.config.speed = rate
-                    applyVoice()
-                    nowPlaying.activate(
-                        actions: .init(
-                            play: { [weak self] in
-                                guard let self, !self.isSpeaking else { return }
-                                Task { await self.toggleSpeech() }
-                            },
-                            pause: { [weak self] in
-                                guard let self, self.isSpeaking else { return }
-                                self.synthesizer?.pauseOrResume()
-                            },
-                            toggle: { [weak self] in
-                                guard let self else { return }
-                                Task { await self.toggleSpeech() }
-                            },
-                            next: { [weak self] in self?.synthesizer?.next() },
-                            previous: { [weak self] in self?.synthesizer?.previous() }
-                        ),
-                        bookTitle: book.title,
-                        cover: book.coverURL.flatMap { UIImage(contentsOfFile: $0.path) }
-                    )
-
-                    navigator = nav
-                } catch {
-                    errorMessage = "Could not start reader: \(error)"
-                }
-            }
+            navigator = nav
+        } catch {
+            errorMessage = "Could not start reader: \(error)"
         }
     }
 
