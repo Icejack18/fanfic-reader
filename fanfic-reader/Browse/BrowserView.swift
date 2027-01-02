@@ -2,12 +2,13 @@ import SwiftUI
 import SwiftData
 
 struct BrowserView: View {
-    // Variables
+    // MARK: Variables
     @Environment(\.modelContext) private var context
     @Query private var books: [Book]
     @ObservedObject var model: BrowserModel
 
-    // Content of how everything looks like
+    // MARK: Functions
+    /// Content of how everything looks like
     var body: some View {
         // Just a name for this group? like a container?
         NavigationStack {
@@ -46,7 +47,7 @@ struct BrowserView: View {
         } // End of the NavigationStack
     } // End of the var body: some View
     
-    // Saves story to the library
+    /// Saves story to the library
     private func saveToLibrary(_ story: Story) async {
         do { model.statusMessage = try await LibrarySaver.save(story, books: books, context: context) }
         catch { model.statusMessage = "Saving failed: \(error.localizedDescription)" }

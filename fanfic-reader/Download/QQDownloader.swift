@@ -1,12 +1,14 @@
 import Foundation
 import SwiftSoup
 
+// Self explanatory - struct with info about chapter of the story
 struct Chapter: Identifiable {
     let id: String
     let title: String
     let bodyXHTML: String
 }
 
+// Also self explanatory - struct with info about story/book
 struct Story {
     var title: String
     var author: String
@@ -14,6 +16,7 @@ struct Story {
     var chapters: [Chapter]
 }
 
+// Just some error handaling in specific way
 enum QQError: LocalizedError {
     case badStatus(Int, URL)
     case noChapters
@@ -27,14 +30,15 @@ enum QQError: LocalizedError {
 }
 
 struct QQDownloader {
+    // MARK: Variables
     let headers: [String: String]
     let userAgent: String?
     var delaySeconds: Double = 1.5
 
-    func download(
-        threadBase: URL,
-        progress: @escaping @MainActor (Int, Int) -> Void
-    ) async throws -> Story {
+    // MARK: Functions
+    /// Downloads story from some link
+    func download(threadBase: URL, progress: @escaping @MainActor (Int, Int) -> Void) async throws -> Story {
+        // Story variables
         let firstURL = URL(string: threadBase.absoluteString + "reader/")!
         let firstDoc = try SwiftSoup.parse(try await fetch(firstURL))
 
@@ -45,6 +49,7 @@ struct QQDownloader {
         var chapters: [Chapter] = []
         var seen = Set<String>()
 
+        // Extra function inside download function to get story's info
         func collect(from doc: Document) throws {
             for article in try doc.select("article.hasThreadmark") {
                 let postID = try article.attr("data-content")
@@ -52,14 +57,15 @@ struct QQDownloader {
                 if author == nil { author = try? article.attr("data-author") }
                 let chapterTitle = try article.select(".threadmarkLabel").first()?.text() ?? "Untitled"
                 guard let wrapper = try article.select(".message-body .bbWrapper").first() else { continue }
-                chapters.append(Chapter(id: postID, title: chapterTitle,
-                                        bodyXHTML: try xhtml(from: wrapper, in: doc)))
+                chapters.append(Chapter(id: postID, title: chapterTitle, bodyXHTML: try xhtml(from: wrapper, in: doc)))
             }
         }
 
+        // Starts from page 1 and tries to collect everything
         await progress(1, totalPages)
         try collect(from: firstDoc)
 
+        // if there several pages of threadmarks to get, start a loop from 2 to page count
         if totalPages > 1 {
             for page in 2...totalPages {
                 try await Task.sleep(for: .seconds(delaySeconds))
@@ -77,6 +83,7 @@ struct QQDownloader {
                      chapters: chapters)
     }
 
+    /// Count chapters of the linked story
     func countChapters(threadBase: URL) async throws -> Int {
         let firstURL = URL(string: threadBase.absoluteString + "reader/")!
         let firstDoc = try SwiftSoup.parse(try await fetch(firstURL))
@@ -92,6 +99,7 @@ struct QQDownloader {
         return (totalPages - 1) * perPage + lastCount
     }
     
+    /// Not sure, but I think it is a simple fetch requst from web
     private func fetch(_ url: URL) async throws -> String {
         var request = URLRequest(url: url)
         request.allHTTPHeaderFields = headers
@@ -102,6 +110,7 @@ struct QQDownloader {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Looks at how many pages there are for the story, I think
     private func pageCount(in doc: Document) -> Int {
         guard let text = try? doc.select(".pageNavSimple-el--current").first()?.text(),
               let range = text.range(of: #"of\s+(\d+)"#, options: .regularExpression),
@@ -110,6 +119,7 @@ struct QQDownloader {
         return number
     }
 
+    /// Takes in story's text then edits it to remove all but text with correct spacing
     private func xhtml(from wrapper: Element, in doc: Document) throws -> String {
         guard let el = wrapper.copy() as? Element else { return "" }
 
@@ -138,6 +148,7 @@ struct QQDownloader {
             .replacingOccurrences(of: "&nbsp;", with: "&#160;")
     }
     
+    /// Takes in edited text and separates it into different paragraphs
     private func paragraphs(from container: Element) throws -> String {
         var out = ""
         var current = ""
@@ -173,4 +184,4 @@ struct QQDownloader {
         return out
     }
 
-}
+} // End of QQDownloader

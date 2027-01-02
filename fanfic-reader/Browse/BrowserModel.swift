@@ -5,7 +5,7 @@ import Combine
 // Not sure what it does
 @MainActor
 final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
-    // Variables
+    // MARK: Variables
     // No idea what it is (Prebuild browser view? class?)
     let webView: WKWebView
 
@@ -18,6 +18,7 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     
     private static let home = URL(string: "https://forum.questionablequesting.com/")!
 
+    // MARK: Functions
     /// Constructor
     override init() {
         let config = WKWebViewConfiguration()
@@ -66,7 +67,8 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     }
 
     // MARK: Navigation delegate
-
+    // Some idea what this section is, but only guesses (webpage loading)
+    
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
         isLoading = true
     }
@@ -89,14 +91,14 @@ final class BrowserModel: NSObject, ObservableObject, WKNavigationDelegate {
     /// Base URL of the story thread currently open, e.g. .../threads/some-story.35654/
     var threadBaseURL: URL? {
         guard let url = currentURL?.absoluteString,
-              let range = url.range(of: #"^https://forum\.questionablequesting\.com/threads/[^/]+\.\d+/"#,
-                                    options: .regularExpression)
+              let range = url.range(of: #"^https://forum\.questionablequesting\.com/threads/[^/]+\.\d+/"#, options: .regularExpression)
         else { return nil }
         return URL(string: String(url[range]))
     }
 
 }
 
+// Class that opens safari like web view
 struct WebViewContainer: UIViewRepresentable {
     let webView: WKWebView
     func makeUIView(context: Context) -> WKWebView { webView }

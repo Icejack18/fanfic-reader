@@ -2,6 +2,7 @@ import Foundation
 import ReadiumZIPFoundation
 
 enum EPUBWriter {
+    /// Dismantles the html file into EPUB
     static func write(story: Story, to url: URL) async throws {
         try? FileManager.default.removeItem(at: url)
         let archive = try await Archive(url: url, accessMode: .create)
@@ -109,6 +110,7 @@ enum EPUBWriter {
         """)
     }
 
+    /// I think it takes all escape characters of the text and returns it in correct form for EPUB
     private static func escape(_ text: String) -> String {
         text.replacingOccurrences(of: "&", with: "&amp;")
             .replacingOccurrences(of: "<", with: "&lt;")
